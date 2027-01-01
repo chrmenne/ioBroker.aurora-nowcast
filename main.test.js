@@ -507,6 +507,13 @@ describe("main.js helper methods", () => {
 		const a = /** @type {any} */ (adapter);
 
 		a.setObjectNotExistsAsync = async (id, obj) => {
+			if (obj.type === "channel") {
+				await new Promise(resolve => setImmediate(resolve));
+			}
+			if (id.includes(".")) {
+				const parentId = id.slice(0, id.lastIndexOf("."));
+				expect(objectCalls.some(call => call.id === parentId && call.obj.type === "channel")).to.equal(true);
+			}
 			objectCalls.push({ id, obj });
 		};
 		a.getForeignObjectAsync = async (id) => {
@@ -535,18 +542,24 @@ describe("main.js helper methods", () => {
 			"probability",
 			"observation_time",
 			"forecast_time",
+			"solar_wind",
 			"solar_wind.bz",
 			"solar_wind.bt",
 			"solar_wind.speed",
 			"solar_wind.density",
 			"solar_wind.mag_time",
 			"solar_wind.plasma_time",
+			"kp",
 			"kp.value",
 			"kp.time",
 			"kp.g_scale",
 			"kp.forecast_max",
 			"kp.forecast_max_time",
 			"kp.forecast",
+		]);
+		expect(objectCalls.filter(call => call.obj.type === "channel")).to.deep.equal([
+			{ id: "solar_wind", obj: { type: "channel", common: { name: "Solar wind" }, native: {} } },
+			{ id: "kp", obj: { type: "channel", common: { name: "Kp index" }, native: {} } },
 		]);
 		expect(stateCalls).to.deep.equal([
 			{ id: "probability", state: { val: 99, ack: true } },
@@ -601,12 +614,14 @@ describe("main.js helper methods", () => {
 			"probability",
 			"observation_time",
 			"forecast_time",
+			"solar_wind",
 			"solar_wind.bz",
 			"solar_wind.bt",
 			"solar_wind.speed",
 			"solar_wind.density",
 			"solar_wind.mag_time",
 			"solar_wind.plasma_time",
+			"kp",
 			"kp.value",
 			"kp.time",
 			"kp.g_scale",
@@ -621,6 +636,75 @@ describe("main.js helper methods", () => {
 		]);
 		expect(terminateCalls).to.deep.equal([]);
 		expect(intervalDelays).to.deep.equal([300000, 60000]); // 5 min standard + 1 min realtime (default)
+	});
+
+	it("repairs missing channels on startup and preserves existing objects, values and channel settings", async () => {
+		const adapter = createAdapter({
+			config: /** @type {any} */ ({
+				useSystemLocation: false,
+				latitude: -89.4,
+				longitude: 0.2,
+			}),
+		});
+		const objects = {};
+		const states = {};
+		const stateCalls = [];
+		const terminateCalls = [];
+		const a = /** @type {any} */ (adapter);
+
+		a.setObjectNotExistsAsync = async (id, obj) => {
+			if (!Object.hasOwn(objects, id)) {
+				objects[id] = structuredClone(obj);
+			}
+		};
+		a.setState = async (id, state) => {
+			stateCalls.push({ id, state });
+			states[id] = state;
+		};
+		a.updateData = async () => {};
+		a.updateRealtimeData = async () => {};
+		a.setInterval = () => null;
+		a.terminate = code => terminateCalls.push(code);
+
+		await adapter.onReady();
+
+		// Simulate an existing installation with customized states and missing parent objects.
+		delete objects.kp;
+		delete objects.solar_wind;
+		for (const [id, obj] of Object.entries(objects)) {
+			obj.common.name = `Custom ${id}`;
+			obj.common.custom = { "history.0": { enabled: true, minDelta: 0.5 } };
+			obj.native = { customSetting: id };
+			obj.acl = { owner: "system.user.admin", ownerGroup: "system.group.administrator", object: 1636, state: 1636 };
+			states[id] = { val: id === "kp.forecast" ? "[]" : 42, ack: true, ts: 1234, lc: 1200 };
+		}
+		const existingObjects = structuredClone(objects);
+		const existingStates = structuredClone(states);
+		expect(Object.keys(existingObjects)).to.have.lengthOf(15);
+
+		await adapter.onReady();
+
+		expect(objects.kp).to.deep.equal({ type: "channel", common: { name: "Kp index" }, native: {} });
+		expect(objects.solar_wind).to.deep.equal({ type: "channel", common: { name: "Solar wind" }, native: {} });
+		for (const [id, obj] of Object.entries(existingObjects)) {
+			expect(objects[id]).to.deep.equal(obj);
+		}
+		expect(Object.keys(objects)).to.have.lengthOf(17);
+		expect(states).to.deep.equal(existingStates);
+		expect(stateCalls).to.deep.equal([]);
+
+		objects.kp.common.name = "My Kp index";
+		objects.kp.native = { customSetting: true };
+		objects.solar_wind.common.name = "My solar wind";
+		objects.solar_wind.native = { customSetting: true };
+		const customizedObjects = structuredClone(objects);
+
+		await adapter.onReady();
+
+		expect(objects).to.deep.equal(customizedObjects);
+		expect(states).to.deep.equal(existingStates);
+		expect(stateCalls).to.deep.equal([]);
+		expect(terminateCalls).to.deep.equal([]);
 	});
 
 	it("uses configured realtimeInterval for realtime polling", async () => {

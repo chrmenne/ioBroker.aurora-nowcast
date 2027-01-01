@@ -441,6 +441,13 @@ class AuroraNowcast extends utils.Adapter {
 				},
 				native: {},
 			});
+			await this.setObjectNotExistsAsync("solar_wind", {
+				type: "channel",
+				common: {
+					name: "Solar wind",
+				},
+				native: {},
+			});
 			await this.setObjectNotExistsAsync("solar_wind.bz", {
 				type: "state",
 				common: {
@@ -511,6 +518,13 @@ class AuroraNowcast extends utils.Adapter {
 					role: "date",
 					read: true,
 					write: false,
+				},
+				native: {},
+			});
+			await this.setObjectNotExistsAsync("kp", {
+				type: "channel",
+				common: {
+					name: "Kp index",
 				},
 				native: {},
 			});
